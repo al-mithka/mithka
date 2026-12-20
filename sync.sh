@@ -3,7 +3,16 @@
 set -euo pipefail
 target=${1:-daily}
 branch=master
-if [[ "$target" == daily ]]; then branch=nightly; fi
+if [[ "$target" == daily ]]; then
+  branch=nightly
+  # A failed lookup must fail the sync, not trigger a duplicate publication.
+  published=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+    --jq '.[] | select(.draft == false) | .tag_name')
+  # An explicit first run can bootstrap from master before the next nightly.
+  if [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && -z "$published" ]]; then
+    branch=master
+  fi
+fi
 source_sha=$(gh api "repos/iebb/mithka/commits/$branch" --jq .sha)
 [[ "$source_sha" =~ ^[a-f0-9]{40}$ ]]
 version=$(gh api "repos/iebb/mithka/contents/pubspec.yaml?ref=$source_sha" \
@@ -11,9 +20,6 @@ version=$(gh api "repos/iebb/mithka/contents/pubspec.yaml?ref=$source_sha" \
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 echo "Source: iebb/mithka@$source_sha ($branch, $version)"
 if [[ "$target" == daily ]]; then
-  # A failed lookup must fail the sync, not trigger a duplicate publication.
-  published=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-    --jq '.[] | select(.draft == false) | .tag_name')
   if grep -Fxq "v$version" <<< "$published"; then
     echo "Already published v$version"
     echo 'skip=true' >> "$GITHUB_OUTPUT"

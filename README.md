@@ -27,4 +27,4 @@ The Android release certificate has SHA-256 fingerprint
 
 The workflow sets `MITHKA_UPDATE_REPOSITORY` to the current GitHub repository. To override it, set the Actions variable of that name to a public `owner/repo` path. The build passes the value to Flutter as a Dart define and to the AppImage packager through the environment. Publication always stays in this repository.
 
-A manual single-target run builds upstream `master` and keeps the artifact for seven days. Android artifacts from the build job use a temporary debug key. Selecting `daily` runs the scheduled sync and publication process. Only the isolated publication job receives the Android signing secrets. No Telegram API keys are configured in Actions.
+A manual single-target run builds upstream `master` and keeps the artifact for seven days. Android artifacts from the build job use a temporary debug key. Selecting `daily` runs the scheduled sync and publication process. A manual first publication uses upstream `master` if there are no published versions yet. Only the isolated publication job receives the Android signing secrets. No Telegram API keys are configured in Actions.
