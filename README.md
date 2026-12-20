@@ -1,19 +1,30 @@
-# Mithka self-build
+# Mithka self-builds
 
-[Run the workflow](https://github.com/al-mithka/mithka/actions/workflows/self-build.yml) on `master`, select a target and download the artifact from the completed run. Artifacts expire after seven days. The artifact name includes the commit built from [iebb/mithka master](https://github.com/iebb/mithka/tree/master).
+[Download the latest build](https://github.com/al-mithka/mithka/releases/latest) · [Workflow runs](https://github.com/al-mithka/mithka/actions/workflows/self-build.yml) · [Upstream source](https://github.com/iebb/mithka)
 
-Every build passes `--dart-define=I_DONT_FUCKING_CARE_ABOUT_TOS=true`. This enables features covered by [Telegram API Terms §1.4](https://core.telegram.org/api/terms). Keep these builds for personal use and out of store distribution.
+These independent binaries enable `I_DONT_FUCKING_CARE_ABOUT_TOS=true`. Some features violate [Telegram API Terms §1.4](https://core.telegram.org/api/terms). These builds are separate from Mithka’s official store distribution.
 
-Telegram API ID and hash are blank. Use **Configure custom API** on the login screen to supply your own credentials on the device. No repository secrets are needed.
+**Telegram API credentials are blank.** Choose **Configure custom API** on the login screen to enter your own ID and hash on the device.
 
-| Target | Artifact |
+## Daily updates
+
+At 03:17 UTC, GitHub Actions checks the versioned [upstream nightly branch](https://github.com/iebb/mithka/tree/nightly). It skips versions already published here. All targets build from the same commit, which is linked in the release notes. A release becomes visible after every package and the checksums have uploaded.
+
+| Platform | Package |
 | --- | --- |
-| `android-arm64` (default), `android-arm` | APK signed with the runner’s temporary debug key |
-| `ios` | Unsigned IPA requiring signing before installation |
-| `macos` | Ad hoc signed universal app in a ZIP |
-| `linux-x64` | AppImage (run `chmod +x mithka-x64.AppImage` after extraction) |
-| `windows-x64` | Portable app folder in the artifact ZIP |
+| Android ARM64 and ARMv7 | APK signed with this repository’s dedicated key |
+| Linux x64 | AppImage and zsync metadata |
+| Windows x64 | Portable ZIP |
+| macOS | Ad hoc signed universal app in a ZIP |
+| iOS | Unsigned IPA requiring signing before installation |
 
-The Android package uses the upstream application ID. A different signing key prevents in-place updates over official installations or builds from another runner.
+Android, Linux and Windows check this repository for updates by default. Install Android builds from **Releases** to keep the same signing identity. They cannot update an official or debug-signed installation in place. Make the Linux AppImage executable before first launch.
 
-The workflow runs manually and only uploads Actions artifacts. It has read-only repository access and never dispatches upstream release workflows.
+The Android release certificate has SHA-256 fingerprint
+`daa25eab225c97bd441d3bcadea91eb95da6097a8f39fb214ce9ce89684ad66f`.
+
+## Build configuration
+
+The workflow sets `MITHKA_UPDATE_REPOSITORY` to the current GitHub repository. To override it, set the Actions variable of that name to a public `owner/repo` path. The build passes the value to Flutter as a Dart define and to the AppImage packager through the environment. Publication always stays in this repository.
+
+A manual single-target run builds upstream `master` and keeps the artifact for seven days. Android artifacts from the build job use a temporary debug key. Selecting `daily` runs the scheduled sync and publication process. Only the isolated publication job receives the Android signing secrets. No Telegram API keys are configured in Actions.

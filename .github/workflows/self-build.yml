@@ -1,11 +1,14 @@
 name: Mithka self-build
-run-name: Mithka ${{ inputs.target }} · TOS flag on
+run-name: Mithka ${{ inputs.target || 'daily' }} · TOS flag on
 
 on:
+  schedule:
+    # Follow the versioned upstream sync at 00:00 UTC.
+    - cron: '17 3 * * *'
   workflow_dispatch:
     inputs:
       target:
-        description: Build target
+        description: Single artifact from master, or sync and publish daily builds
         type: choice
         required: true
         default: android-arm64
@@ -16,39 +19,72 @@ on:
           - macos
           - linux-x64
           - windows-x64
+          - daily
 
 permissions:
   contents: read
 
+concurrency:
+  group: self-build-${{ inputs.target || 'daily' }}
+  cancel-in-progress: false
+
+env:
+  MITHKA_UPDATE_REPOSITORY: ${{ vars.MITHKA_UPDATE_REPOSITORY || github.repository }}
+
 jobs:
-  build:
+  sync:
     if: github.repository == 'al-mithka/mithka' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    outputs:
+      sha: ${{ steps.sync.outputs.sha }}
+      version: ${{ steps.sync.outputs.version }}
+      targets: ${{ steps.sync.outputs.targets }}
+      skip: ${{ steps.sync.outputs.skip }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Check sync and release logic offline
+        run: bash test.sh
+      - id: sync
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ inputs.target || 'daily' }}
+        run: bash sync.sh "$TARGET"
+
+  build:
+    needs: sync
+    if: needs.sync.outputs.skip != 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.sync.outputs.targets) }}
     runs-on: >-
-      ${{ (inputs.target == 'ios' || inputs.target == 'macos') && 'macos-26'
-          || inputs.target == 'windows-x64' && 'windows-2022'
+      ${{ (matrix.target == 'ios' || matrix.target == 'macos') && 'macos-26'
+          || matrix.target == 'windows-x64' && 'windows-2022'
           || 'ubuntu-24.04' }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Fetch Mithka from upstream master
+      - name: Fetch the selected upstream commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         id: upstream
         with:
           repository: iebb/mithka
-          ref: master
+          ref: ${{ needs.sync.outputs.sha }}
           path: source
           # Apple build numbers use the full Git commit height.
           fetch-depth: ${{ runner.os == 'macOS' && '0' || '1' }}
           persist-credentials: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
-        if: startsWith(inputs.target, 'android-')
+        if: startsWith(matrix.target, 'android-')
         with:
           distribution: temurin
           java-version: '17'
       - name: Install Linux dependencies
-        if: inputs.target == 'linux-x64'
+        if: matrix.target == 'linux-x64'
         run: |
           sudo apt-get update
           sudo apt-get install -y clang cmake libcurl4-openssl-dev libgtk-3-dev \
@@ -71,12 +107,43 @@ jobs:
       - name: Verify opt-in and compile without Telegram credentials
         shell: bash
         env:
-          TARGET: ${{ inputs.target }}
+          TARGET: ${{ matrix.target }}
         working-directory: source
         run: bash ../build.sh "$TARGET"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: mithka-${{ inputs.target }}-${{ steps.upstream.outputs.commit }}
+          name: mithka-${{ matrix.target }}-${{ steps.upstream.outputs.commit }}
           path: source/dist/*
           if-no-files-found: error
           retention-days: 7
+
+  publish:
+    needs: [sync, build]
+    if: github.event_name == 'schedule' || inputs.target == 'daily'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
+    env:
+      VERSION: ${{ needs.sync.outputs.version }}
+      SOURCE_SHA: ${{ needs.sync.outputs.sha }}
+    steps:
+      # This job only checks out the build scripts. Upstream code never runs
+      # with the Android signing credentials or the release write permission.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mithka-*-${{ needs.sync.outputs.sha }}
+          merge-multiple: true
+          path: packages
+      - name: Sign the two Android packages
+        env:
+          SIGNING_KEY_B64: ${{ secrets.SELF_BUILD_ANDROID_KEY_B64 }}
+          SIGNING_PASSWORD: ${{ secrets.SELF_BUILD_ANDROID_PASSWORD }}
+        run: bash sign.sh
+      - name: Publish a complete update
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash publish.sh

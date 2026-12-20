@@ -2,6 +2,13 @@
 # Run from a fresh checkout of iebb/mithka. Never replace local credentials.
 set -euo pipefail
 target=${1:?Expected a build target}
+export MITHKA_UPDATE_REPOSITORY="${MITHKA_UPDATE_REPOSITORY:-al-mithka/mithka}"
+[[ "$MITHKA_UPDATE_REPOSITORY" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$ ]] || exit 1
+# Never silently ship an older upstream snapshot with the official update URL.
+grep -Fq MITHKA_UPDATE_REPOSITORY lib/update/release_feed.dart
+version=$(sed -nE 's/^version: +([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' pubspec.yaml)
+test -n "$version"
+base="dist/mithka-$version"
 for file in lib/config/secrets.dart android/key.properties \
             android/app/google-services.json ios/Runner/GoogleService-Info.plist; do
   if [[ -e "$file" ]]; then
@@ -22,12 +29,13 @@ esac
 flutter pub get
 git diff --exit-code -- pubspec.lock
 
-flag=--dart-define=I_DONT_FUCKING_CARE_ABOUT_TOS=true
+defines=(--dart-define=I_DONT_FUCKING_CARE_ABOUT_TOS=true
+         "--dart-define=MITHKA_UPDATE_REPOSITORY=$MITHKA_UPDATE_REPOSITORY")
 flutter test --no-pub test/build_flags_test.dart test/message_history_gate_test.dart \
-  "$flag" --dart-define=EXPECT_TOS_VIOLATIONS=true
+  test/release_feed_test.dart "${defines[@]}" --dart-define=EXPECT_TOS_VIOLATIONS=true
 
 # Let flutter build regenerate plugin registrants without test-only dependencies.
-args=(--release "$flag" "--dart-define=GIT_COMMIT=$(git rev-parse --short=8 HEAD)")
+args=(--release "${defines[@]}" "--dart-define=GIT_COMMIT=$(git rev-parse --short=8 HEAD)")
 mkdir dist
 case "$target" in
   android-arm64|android-arm)
@@ -48,7 +56,7 @@ case "$target" in
     test "$("$analyzer" manifest version-code "$apk")" = "$version_code"
     python3 scripts/check-player.py "$apk"
     unzip -tq "$apk" "lib/$abi/libtdjson.so"
-    cp "$apk" "dist/mithka-$target.apk"
+    cp "$apk" "$base-android-$abi.apk"
     ;;
   ios)
     scripts/build-tdjson-ios.sh
@@ -57,7 +65,7 @@ case "$target" in
     python3 scripts/check-player.py "$app"
     mkdir Payload
     ditto "$app" Payload/Runner.app
-    ditto -c -k --keepParent Payload dist/mithka-unsigned.ipa
+    ditto -c -k --keepParent Payload "$base-ios-unsigned.ipa"
     ;;
   macos)
     scripts/build-tdjson-desktop.sh macos native-libs/libtdjson.dylib universal
@@ -71,7 +79,7 @@ case "$target" in
     codesign --force --sign - --entitlements macos/Runner/Release.entitlements "$app"
     codesign --verify --deep --strict "$app"
     python3 scripts/verify-macos-media-bundle.py "$app"
-    ditto -c -k --keepParent "$app" dist/mithka-macos.zip
+    ditto -c -k --keepParent "$app" "$base-macos.zip"
     ;;
   linux-x64)
     scripts/build-tdjson-desktop.sh linux native-libs/libtdjson.so x64
@@ -79,8 +87,8 @@ case "$target" in
     bundle=build/linux/x64/release/bundle
     python3 scripts/check-player.py "$bundle"
     install -m 0755 native-libs/libtdjson.so "$bundle/lib/libtdjson.so"
-    scripts/build-linux-appimage.sh x64 "$bundle" dist/mithka-x64.AppImage
-    scripts/test-linux-appimage.sh dist/mithka-x64.AppImage
+    scripts/build-linux-appimage.sh x64 "$bundle" "$base-linux-x64.AppImage"
+    scripts/test-linux-appimage.sh "$base-linux-x64.AppImage"
     ;;
   windows-x64)
     scripts/build-tdjson-desktop.sh windows native-libs/tdjson.dll x64
@@ -91,7 +99,8 @@ case "$target" in
     python scripts/check-player.py "$bundle"
     python scripts/prune-desktop-bundle.py windows "$bundle"
     cp native-libs/tdjson.dll "$bundle/"
-    cp -R "$bundle/." dist/
+    cp -R "$bundle" Mithka
+    python -m zipfile -c "$base-windows-x64.zip" Mithka
     ;;
   *) echo "Unknown target: $target" >&2; exit 1 ;;
 esac
