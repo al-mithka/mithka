@@ -1,0 +1,82 @@
+name: Mithka self-build
+run-name: Mithka ${{ inputs.target }} · TOS flag on
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Build target
+        type: choice
+        required: true
+        default: android-arm64
+        options:
+          - android-arm64
+          - android-arm
+          - ios
+          - macos
+          - linux-x64
+          - windows-x64
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.repository == 'al-mithka/mithka' && github.ref == 'refs/heads/master'
+    runs-on: >-
+      ${{ (inputs.target == 'ios' || inputs.target == 'macos') && 'macos-26'
+          || inputs.target == 'windows-x64' && 'windows-2022'
+          || 'ubuntu-24.04' }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Fetch Mithka from upstream master
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        id: upstream
+        with:
+          repository: iebb/mithka
+          ref: master
+          path: source
+          # Apple build numbers use the full Git commit height.
+          fetch-depth: ${{ runner.os == 'macOS' && '0' || '1' }}
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        if: startsWith(inputs.target, 'android-')
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Linux dependencies
+        if: inputs.target == 'linux-x64'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake libcurl4-openssl-dev libgtk-3-dev \
+            liblzma-dev zsync libkeybinder-3.0-dev libsecret-1-dev libpulse0 \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            gstreamer1.0-plugins-good gstreamer1.0-libav libgirepository1.0-dev \
+            librsvg2-dev patchelf desktop-file-utils ninja-build pkg-config xvfb xdotool
+      - name: Prepare Apple toolchain
+        if: runner.os == 'macOS'
+        run: |
+          xcode="$(find /Applications -maxdepth 1 -type d -name 'Xcode_*.app' | sort -V | tail -1)"
+          test -n "$xcode"
+          echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
+          sudo gem install cocoapods -v 1.17.0 --no-document
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with:
+          flutter-version: '3.44.2'
+          channel: stable
+          cache: true
+      - name: Verify opt-in and compile without Telegram credentials
+        shell: bash
+        env:
+          TARGET: ${{ inputs.target }}
+        working-directory: source
+        run: bash ../build.sh "$TARGET"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: mithka-${{ inputs.target }}-${{ steps.upstream.outputs.commit }}
+          path: source/dist/*
+          if-no-files-found: error
+          retention-days: 7
