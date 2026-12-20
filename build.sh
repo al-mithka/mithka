@@ -31,12 +31,21 @@ args=(--release "$flag" "--dart-define=GIT_COMMIT=$(git rev-parse --short=8 HEAD
 mkdir dist
 case "$target" in
   android-arm64|android-arm)
+    # Flutter 3.44.2 adds an ABI offset to split APKs. Keep the final
+    # manifest version code identical to android/version-code.txt.
+    version_code=$(bash scripts/android-version-code.sh)
     abi=arm64-v8a
-    if [[ "$target" == android-arm ]]; then abi=armeabi-v7a; fi
+    offset=2000
+    if [[ "$target" == android-arm ]]; then
+      abi=armeabi-v7a
+      offset=1000
+    fi
     scripts/build-tdjson-android.sh "$abi"
     python3 scripts/android-build.py apk "${args[@]}" --split-per-abi --target-platform "$target" \
-      --build-number="$(bash scripts/android-version-code.sh)"
+      --build-number="$((version_code - offset))"
     apk="build/app/outputs/flutter-apk/app-$abi-release.apk"
+    analyzer="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
+    test "$("$analyzer" manifest version-code "$apk")" = "$version_code"
     python3 scripts/check-player.py "$apk"
     unzip -tq "$apk" "lib/$abi/libtdjson.so"
     cp "$apk" "dist/mithka-$target.apk"
