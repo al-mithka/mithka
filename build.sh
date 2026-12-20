@@ -26,7 +26,8 @@ flag=--dart-define=I_DONT_FUCKING_CARE_ABOUT_TOS=true
 flutter test --no-pub test/build_flags_test.dart test/message_history_gate_test.dart \
   "$flag" --dart-define=EXPECT_TOS_VIOLATIONS=true
 
-args=(--release --no-pub "$flag" "--dart-define=GIT_COMMIT=$(git rev-parse --short=8 HEAD)")
+# Let flutter build regenerate plugin registrants without test-only dependencies.
+args=(--release "$flag" "--dart-define=GIT_COMMIT=$(git rev-parse --short=8 HEAD)")
 mkdir dist
 case "$target" in
   android-arm64|android-arm)
